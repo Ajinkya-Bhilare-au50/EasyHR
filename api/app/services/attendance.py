@@ -79,6 +79,16 @@ def non_work_statuses(db: Session, cs: CompanySettings, user_ids, start: date, e
     return out
 
 
+def is_present(cs: CompanySettings, d: date, punched_in: bool, hours: float) -> bool:
+    """Present needs min_present_hours from first check-in to last check-out. Days before
+    present_rule_from keep the old rule, where any check-in counted."""
+    if not punched_in:
+        return False
+    if cs.present_rule_from and d < cs.present_rule_from:
+        return True
+    return hours >= float(cs.min_present_hours)
+
+
 def recalc_day(db: Session, cs: CompanySettings, user_id, d: date) -> AttendanceDay:
     start, end = day_bounds(cs, d)
     punches = list(db.scalars(select(AttendancePunch).where(
@@ -92,7 +102,7 @@ def recalc_day(db: Session, cs: CompanySettings, user_id, d: date) -> Attendance
     last = max(outs) if outs else None
     hours = round((last - first).total_seconds() / 3600, 2) if first and last and last > first else 0
 
-    status = "P" if ins else _non_work_status(db, cs, user_id, d)
+    status = "P" if is_present(cs, d, bool(ins), hours) else _non_work_status(db, cs, user_id, d)
 
     row = db.scalar(select(AttendanceDay).where(AttendanceDay.user_id == user_id, AttendanceDay.date == d))
     if not row:

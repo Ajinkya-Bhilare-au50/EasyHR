@@ -1,10 +1,11 @@
 "use client";
 
 import { RequirePermission } from "../shell/guard";
-import { CalendarDays, KeyRound, Lock, Palmtree, Pencil, Plus, Save, Settings2, ShieldCheck, Trash2, Wallet } from "lucide-react";
+import { Building2, CalendarDays, Crosshair, KeyRound, Lock, MapPin, Palmtree, Pencil, Plus, Save, Settings2, ShieldCheck, Trash2, Wallet } from "lucide-react";
 import { useState } from "react";
 import { api, useApi } from "@/lib/api";
-import type { UserBrief } from "@/lib/types";
+import { currentPosition } from "@/lib/geo";
+import type { GpsMode, UserBrief } from "@/lib/types";
 import { cn, fmtDate, fmtDateTime } from "@/lib/utils";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
@@ -21,6 +22,7 @@ const TABS = [
   { key: "general", label: "General", icon: Settings2 },
   { key: "leave-types", label: "Leave types", icon: Wallet },
   { key: "holidays", label: "Holiday calendar", icon: Palmtree },
+  { key: "offices", label: "Offices", icon: Building2 },
   { key: "roles", label: "Roles & permissions", icon: ShieldCheck },
   { key: "payroll", label: "Payroll lock", icon: Lock },
 ];
@@ -38,6 +40,7 @@ function SettingsViewInner() {
       {tab === "general" && <General />}
       {tab === "leave-types" && <LeaveTypes />}
       {tab === "holidays" && <Holidays />}
+      {tab === "offices" && <Offices />}
       {tab === "roles" && <Roles />}
       {tab === "payroll" && <Payroll />}
     </>
@@ -49,6 +52,7 @@ function SettingsViewInner() {
 type Settings = {
   shiftStart: string; shiftEnd: string; timezone: string; rationalizeWindowDays: number; rationalizeMonthlyLimit: number;
   rationalizeRequiresApproval: boolean; payrollLockDay: number; optionalHolidaysPerYear: number; approvalLevels: number; weekOffs: number[];
+  minPresentHours: number;
 };
 const DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 
@@ -114,6 +118,9 @@ function GeneralForm({ initial }: { initial: Settings }) {
       <Card>
         <CardHeader icon={ShieldCheck} title="Rules" />
         <CardBody className="grid gap-5 sm:grid-cols-2">
+          <Field label="Hours for Present" className="sm:col-span-2" hint="From first check-in to last check-out. A workday with fewer hours is marked Absent once the day is over.">
+            <Input type="number" min={1} max={24} step={0.25} value={s.minPresentHours} onChange={num("minPresentHours")} className="sm:w-40" />
+          </Field>
           <Field label="Rationalize window (days back)"><Input type="number" min={0} max={90} value={s.rationalizeWindowDays} onChange={num("rationalizeWindowDays")} /></Field>
           <Field label="Rationalize limit per month"><Input type="number" min={0} max={31} value={s.rationalizeMonthlyLimit} onChange={num("rationalizeMonthlyLimit")} /></Field>
           <Field label="Optional holidays per year"><Input type="number" min={0} max={20} value={s.optionalHolidaysPerYear} onChange={num("optionalHolidaysPerYear")} /></Field>
@@ -251,6 +258,143 @@ function Holidays() {
         )}
       </Modal>
     </Card>
+  );
+}
+
+// --------------------------------------------------------------------------- offices (GPS check)
+
+type Office = { id: string; name: string; latitude: number; longitude: number; radiusM: number };
+type OfficeForm = { id?: string; name: string; latitude: string; longitude: string; radiusM: string };
+
+const GPS_MODES: { value: GpsMode; label: string; description: string }[] = [
+  { value: "off", label: "Off", description: "Office punches don't ask for a location." },
+  { value: "flag", label: "Record and flag", description: "Office punches share the device location. Punches away from every office are marked “Outside office” in the punch log." },
+  { value: "enforce", label: "Require being at an office", description: "As above, and an office check-in away from every office is refused. Employees can still check in as Home, and check-out is never blocked." },
+];
+
+function Offices() {
+  const { data, loading, error, reload, setData } = useApi<{ mode: GpsMode; items: Office[] }>("/admin/offices");
+  const [form, setForm] = useState<OfficeForm | null>(null);
+  const [busy, setBusy] = useState<false | "saving" | "locating">(false);
+  const toast = useToast();
+
+  const setMode = async (mode: GpsMode) => {
+    try {
+      const r = await api<{ mode: GpsMode }>("/admin/offices/policy", { method: "PUT", json: { mode } });
+      if (data) setData({ ...data, mode: r.mode });
+      toast.success("GPS check updated");
+    } catch (e) {
+      toast.error("Could not save", e instanceof Error ? e.message : undefined);
+    }
+  };
+  const useHere = async () => {
+    if (!form) return;
+    setBusy("locating");
+    const pos = await currentPosition(15000);
+    setBusy(false);
+    if (!pos) {
+      toast.error("Couldn't get your location", "Allow location access in the browser, or enter the coordinates.");
+      return;
+    }
+    setForm({ ...form, latitude: pos.latitude.toFixed(6), longitude: pos.longitude.toFixed(6) });
+    if (pos.accuracy > 100) toast.error("Location is approximate", `Accurate to about ${Math.round(pos.accuracy)} m. Check it on the map, or enter the coordinates.`);
+  };
+  const lat = Number(form?.latitude);
+  const lng = Number(form?.longitude);
+  const radius = Number(form?.radiusM);
+  const valid =
+    !!form?.name.trim() && form.latitude !== "" && form.longitude !== "" &&
+    Math.abs(lat) <= 90 && Math.abs(lng) <= 180 && radius >= 50 && radius <= 5000;
+  const save = async () => {
+    if (!form || !valid) return;
+    setBusy("saving");
+    try {
+      const body = { name: form.name.trim(), latitude: lat, longitude: lng, radiusM: Math.round(radius) };
+      await api(form.id ? `/admin/offices/${form.id}` : "/admin/offices", { method: form.id ? "PUT" : "POST", json: body });
+      toast.success("Office saved");
+      setForm(null);
+      reload();
+    } catch (e) {
+      toast.error("Could not save", e instanceof Error ? e.message : undefined);
+    } finally {
+      setBusy(false);
+    }
+  };
+  const remove = async (o: Office) => {
+    if (!confirm(`Delete ${o.name}? Past punches keep their recorded result.`)) return;
+    try {
+      await api(`/admin/offices/${o.id}`, { method: "DELETE" });
+      toast.success("Office deleted");
+      reload();
+    } catch (e) {
+      toast.error("Could not delete", e instanceof Error ? e.message : undefined);
+    }
+  };
+
+  const columns: Column<Office>[] = [
+    { key: "name", header: "Office", cell: (o) => <span className="font-medium">{o.name}</span>, value: (o) => o.name, hideable: false },
+    {
+      key: "where", header: "Location",
+      cell: (o) => (
+        <a href={`https://www.google.com/maps?q=${o.latitude},${o.longitude}`} target="_blank" rel="noopener noreferrer" className="tabular text-secondary underline-offset-2 hover:underline">
+          {o.latitude.toFixed(5)}, {o.longitude.toFixed(5)}
+        </a>
+      ),
+      value: (o) => `${o.latitude}, ${o.longitude}`,
+    },
+    { key: "radius", header: "Allowed radius", cell: (o) => `${o.radiusM} m`, value: (o) => o.radiusM, align: "right" },
+    {
+      key: "act", header: "", align: "right", hideable: false,
+      cell: (o) => (
+        <span className="inline-flex gap-1">
+          <Button variant="ghost" size="icon-sm" icon={Pencil} aria-label={`Edit ${o.name}`}
+            onClick={() => setForm({ id: o.id, name: o.name, latitude: String(o.latitude), longitude: String(o.longitude), radiusM: String(o.radiusM) })} />
+          <Button variant="ghost" size="icon-sm" icon={Trash2} className="text-danger" aria-label={`Delete ${o.name}`} onClick={() => remove(o)} />
+        </span>
+      ),
+    },
+  ];
+  const mode = GPS_MODES.find((m) => m.value === data?.mode);
+
+  return (
+    <div className="space-y-6">
+      <Card>
+        <CardHeader icon={MapPin} title="GPS check for office punches" description="Home (WFH) punches never share a location." />
+        <CardBody className="space-y-4">
+          <Field label="Policy" className="sm:w-80">
+            <Select value={data?.mode ?? "flag"} disabled={!data} onChange={(e) => setMode(e.target.value as GpsMode)}>
+              {GPS_MODES.map((m) => <option key={m.value} value={m.value}>{m.label}</option>)}
+            </Select>
+          </Field>
+          {mode && <p className="text-helper text-ink-2">{mode.description}</p>}
+          {data && !data.items.length && data.mode !== "off" && (
+            <Alert tone="warning" title="No offices yet">Office punches aren&rsquo;t checked until you add at least one office below.</Alert>
+          )}
+          <p className="text-helper text-ink-3">The location comes from the employee&rsquo;s device. It catches mistakes and casual misuse, but someone determined can fake it in their browser.</p>
+        </CardBody>
+      </Card>
+      <Card>
+        <DataTable rows={data?.items} columns={columns} rowKey={(o) => o.id} loading={loading} error={error} onRetry={reload} searchable={false} printable={false}
+          toolbar={<Button icon={Plus} onClick={() => setForm({ name: "", latitude: "", longitude: "", radiusM: "200" })}>Add office</Button>} />
+      </Card>
+      <Modal open={!!form} onClose={() => setForm(null)} size="sm" title={form?.id ? "Edit office" : "Add office"}
+        footer={<><Button variant="outline" onClick={() => setForm(null)}>Cancel</Button><Button icon={Save} loading={busy === "saving"} onClick={save} disabled={!valid}>Save</Button></>}>
+        {form && (
+          <div className="space-y-4">
+            <Field label="Name" required><Input value={form.name} maxLength={80} placeholder="Pune HQ" onChange={(e) => setForm({ ...form, name: e.target.value })} /></Field>
+            <div className="grid grid-cols-2 gap-3">
+              <Field label="Latitude" required><Input type="number" step="any" min={-90} max={90} value={form.latitude} placeholder="18.5204" onChange={(e) => setForm({ ...form, latitude: e.target.value })} /></Field>
+              <Field label="Longitude" required><Input type="number" step="any" min={-180} max={180} value={form.longitude} placeholder="73.8567" onChange={(e) => setForm({ ...form, longitude: e.target.value })} /></Field>
+            </div>
+            <Button variant="outline" size="sm" icon={Crosshair} loading={busy === "locating"} onClick={useHere}>Use my current location</Button>
+            <Field label="Allowed radius (metres)" hint="50 to 5000. 150–300 m suits most buildings; allow more for a campus.">
+              <Input type="number" min={50} max={5000} step={10} value={form.radiusM} onChange={(e) => setForm({ ...form, radiusM: e.target.value })} />
+            </Field>
+            <p className="text-helper text-ink-3">To copy coordinates from Google Maps, right-click the building and click the numbers at the top of the menu.</p>
+          </div>
+        )}
+      </Modal>
+    </div>
   );
 }
 

@@ -111,7 +111,7 @@ EasyHR is set up to deploy on **Railway**: Postgres, the API and the website run
 ## How it's built
 
 ### Multi-tenancy (`api/app/tenancy.py`)
-Once a request is authenticated, its DB session is bound to the user's company. A SQLAlchemy `do_orm_execute` hook then adds `company_id = :cid` to every SELECT on every company-owned model. The filter lives in one place, so a handler that forgets it cannot leak data. `api/tests/test_tenant_isolation.py` checks this by alternating requests between two companies, and `api/tests/test_photos.py` checks that profile photos can't be seen or removed from another company. Both run against a seeded database with the API on port 8000.
+Once a request is authenticated, its DB session is bound to the user's company. A SQLAlchemy `do_orm_execute` hook then adds `company_id = :cid` to every SELECT on every company-owned model. The filter lives in one place, so a handler that forgets it cannot leak data. `api/tests/test_tenant_isolation.py` checks this by alternating requests between two companies, `api/tests/test_photos.py` checks that profile photos can't be seen or removed from another company, and `api/tests/test_office_gps.py` checks the office GPS check (it takes about two minutes because of the punch rate limit). All three run against a seeded database with the API on port 8000. `api/tests/test_present_rule.py` unit-tests the Present rule (8.5 hours by default) and needs neither.
 
 ### Permissions (`api/app/permissions.py`, `deps.require`)
 Roles are sets of permission codes such as `attendance.rationalize.approve`. The API checks permission codes, never role names. Company admins can create their own roles under **Settings → Roles & permissions**.

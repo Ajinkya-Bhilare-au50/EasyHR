@@ -4,7 +4,7 @@ import uuid
 from datetime import date, time
 
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import EmailStr
+from pydantic import EmailStr, Field
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session, selectinload
 
@@ -14,10 +14,12 @@ from ..db import get_db
 from ..deps import Ctx, require
 from ..onboarding import apply_documents, documents_catalog, documents_status
 from ..models import (
-    AuditLog, Compensation, Holiday, LeaveType, PayrollLock, Permission, Role, RolePermission, User, UserRole,
+    AuditLog, Compensation, Holiday, LeaveType, OfficeLocation, PayrollLock, Permission, Role, RolePermission, User,
+    UserRole,
 )
 from ..permissions import PERMISSIONS
 from ..security import hash_password
+from ..services import geo
 
 router = APIRouter(prefix="/api/admin", tags=["company admin"])
 settings_perm = require("settings.manage")
@@ -38,10 +40,12 @@ class SettingsIn(CamelModel):
     optional_holidays_per_year: int
     approval_levels: int
     week_offs: list[int]
+    min_present_hours: float
 
 
 def _settings_dict(cs) -> dict:
-    return {k: getattr(cs, k) for k in SettingsIn.model_fields} | {"enabled_modules": cs.enabled_modules}
+    d = {k: getattr(cs, k) for k in SettingsIn.model_fields} | {"enabled_modules": cs.enabled_modules}
+    return d | {"min_present_hours": float(cs.min_present_hours)}
 
 
 @router.get("/settings")
@@ -58,7 +62,8 @@ def put_settings(body: SettingsIn, ctx: Ctx = Depends(settings_perm), db: Sessio
         raise HTTPException(400, "Unknown timezone")
     if not (0 <= body.rationalize_window_days <= 90 and 0 <= body.rationalize_monthly_limit <= 31
             and 1 <= body.payroll_lock_day <= 28 and 1 <= body.approval_levels <= 3
-            and all(0 <= d <= 6 for d in body.week_offs)):
+            and all(0 <= d <= 6 for d in body.week_offs) and 1 <= body.min_present_hours <= 24
+            and (body.min_present_hours * 4).is_integer()):
         raise HTTPException(400, "One or more values are out of range")
     cs = company_settings(db, ctx.cid)
     old = _settings_dict(cs)
@@ -336,6 +341,82 @@ def delete_holiday(hid: uuid.UUID, ctx: Ctx = Depends(settings_perm), db: Sessio
     audit(db, company_id=ctx.cid, actor_id=ctx.user.id, action="holiday.deleted", entity="holiday", entity_id=h.id,
           old={"name": h.name, "date": h.date, "is_optional": h.is_optional})
     db.delete(h)
+    db.commit()
+    return {"ok": True}
+
+
+# --------------------------------------------------------------------------- offices (GPS check)
+
+
+class OfficeIn(CamelModel):
+    name: str = Field(min_length=1, max_length=80)
+    latitude: float = Field(ge=-90, le=90)
+    longitude: float = Field(ge=-180, le=180)
+    radius_m: int = Field(200, ge=50, le=5000)
+
+
+class GpsPolicyIn(CamelModel):
+    mode: str
+
+
+def _office_dict(o: OfficeLocation) -> dict:
+    return {"id": o.id, "name": o.name, "latitude": o.latitude, "longitude": o.longitude, "radius_m": o.radius_m}
+
+
+def _office(db: Session, ctx: Ctx, oid: uuid.UUID) -> OfficeLocation:
+    o = db.get(OfficeLocation, oid)
+    if not o or o.company_id != ctx.cid:
+        raise HTTPException(404, "Office not found")
+    return o
+
+
+@router.get("/offices")
+def list_offices(ctx: Ctx = Depends(settings_perm), db: Session = Depends(get_db)):
+    return {"mode": company_settings(db, ctx.cid).office_gps_mode, "items": [_office_dict(o) for o in geo.offices(db)]}
+
+
+@router.put("/offices/policy")
+def set_gps_policy(body: GpsPolicyIn, ctx: Ctx = Depends(settings_perm), db: Session = Depends(get_db)):
+    if body.mode not in geo.GPS_MODES:
+        raise HTTPException(400, "Mode must be off, flag or enforce")
+    cs = company_settings(db, ctx.cid)
+    audit(db, company_id=ctx.cid, actor_id=ctx.user.id, action="settings.updated", entity="company_settings",
+          old={"office_gps_mode": cs.office_gps_mode}, new={"office_gps_mode": body.mode})
+    cs.office_gps_mode = body.mode
+    db.commit()
+    return {"mode": cs.office_gps_mode}
+
+
+@router.post("/offices")
+def create_office(body: OfficeIn, ctx: Ctx = Depends(settings_perm), db: Session = Depends(get_db)):
+    o = OfficeLocation(company_id=ctx.cid, **body.model_dump())
+    db.add(o)
+    db.flush()
+    audit(db, company_id=ctx.cid, actor_id=ctx.user.id, action="office.created", entity="office", entity_id=o.id,
+          new=_office_dict(o))
+    db.commit()
+    return _office_dict(o)
+
+
+@router.put("/offices/{oid}")
+def update_office(oid: uuid.UUID, body: OfficeIn, ctx: Ctx = Depends(settings_perm), db: Session = Depends(get_db)):
+    o = _office(db, ctx, oid)
+    old = _office_dict(o)
+    for k, v in body.model_dump().items():
+        setattr(o, k, v)
+    audit(db, company_id=ctx.cid, actor_id=ctx.user.id, action="office.updated", entity="office", entity_id=o.id,
+          old=old, new=_office_dict(o))
+    db.commit()
+    return _office_dict(o)
+
+
+@router.delete("/offices/{oid}")
+def delete_office(oid: uuid.UUID, ctx: Ctx = Depends(settings_perm), db: Session = Depends(get_db)):
+    """Past punches keep their recorded result and distance; they just lose the office name."""
+    o = _office(db, ctx, oid)
+    audit(db, company_id=ctx.cid, actor_id=ctx.user.id, action="office.deleted", entity="office", entity_id=o.id,
+          old=_office_dict(o))
+    db.delete(o)
     db.commit()
     return {"ok": True}
 

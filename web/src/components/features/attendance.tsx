@@ -2,11 +2,11 @@
 
 import {
   CalendarCheck, CheckCheck, CircleCheck, CircleX, Clock, Eye, Fingerprint, History, ListChecks, LogIn, PencilLine,
-  RefreshCw, Send, UsersRound, XCircle, CalendarDays, Moon, Palmtree,
+  RefreshCw, Send, UsersRound, XCircle, CalendarDays, Hourglass, Moon, Palmtree,
 } from "lucide-react";
 import { useState } from "react";
 import { api, qs, useApi } from "@/lib/api";
-import type { AttendanceDay, Rationalization, UserBrief } from "@/lib/types";
+import type { AttendanceDay, PunchGeo, Rationalization, UserBrief } from "@/lib/types";
 import { addDays, cn, fmtClock, fmtDate, fmtDateTime, fmtHours, fmtTime, isoDate } from "@/lib/utils";
 import { PersonCell } from "../ui/avatar";
 import { AttendanceBadge, Badge, StatusBadge, attendanceStatus } from "../ui/badge";
@@ -23,6 +23,7 @@ import { Segmented, Tabs, useTabParam, type TabItem } from "../ui/tabs";
 import { useAuth } from "../shell/auth";
 import { CheckInWidget } from "./checkin-widget";
 import { DecisionModal, type Decision } from "./decision";
+import { GeoStatus, geoLabel } from "./geo-status";
 
 const RAT_REASONS = ["Checkout missed", "Check-in missed", "Forgot to punch", "Biometric / device issue", "On duty / client visit", "Other"];
 
@@ -101,7 +102,7 @@ function CheckInTab({ onRationalize }: { onRationalize: () => void }) {
                     title={meta?.label}
                     className={cn(
                       "grid size-8 place-items-center rounded-full",
-                      d.status === "P" ? "bg-success-soft text-success" : d.status === "A" ? "bg-danger-soft text-danger" : d.status === "L" ? "bg-info-soft text-info" : d.status === "H" ? "bg-accent-soft text-accent" : d.status === "NM" ? "bg-warning-soft text-warning" : "bg-neutral-soft text-ink-3",
+                      d.status === "P" ? "bg-success-soft text-success" : d.status === "A" ? "bg-danger-soft text-danger" : d.status === "L" ? "bg-info-soft text-info" : d.status === "H" ? "bg-accent-soft text-accent" : d.status === "NM" ? "bg-warning-soft text-warning" : d.status === "IP" ? "bg-info-soft text-info" : "bg-neutral-soft text-ink-3",
                     )}
                   >
                     <Icon size={16} />
@@ -169,9 +170,10 @@ function DailyStatus({ onRationalize }: { onRationalize: (u: UserBrief, d: strin
   ];
   return (
     <div className="space-y-6">
-      <div className="grid grid-cols-2 gap-4 lg:grid-cols-5">
+      <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 xl:grid-cols-6">
         <KpiCard loading={!data} icon={CircleCheck} title="Present" value={c.P ?? 0} tone="success" />
         <KpiCard loading={!data} icon={CircleX} title="Absent" value={(c.A ?? 0)} tone="danger" />
+        <KpiCard loading={!data} icon={Hourglass} title="In progress" value={c.IP ?? 0} tone="info" />
         <KpiCard loading={!data} icon={Clock} title="Not marked" value={c.NM ?? 0} tone="warning" />
         <KpiCard loading={!data} icon={CalendarDays} title="On leave" value={c.L ?? 0} tone="info" />
         <KpiCard loading={!data} icon={Palmtree} title="Holiday / week off" value={(c.H ?? 0) + (c.WO ?? 0)} tone="accent" />
@@ -244,7 +246,28 @@ function ApproveRationalizations({ onChange }: { onChange: () => void }) {
 
 // --------------------------------------------------------------------------- my attendance
 
-type RawPunch = { id: string; date: string; time: string; type: string; source: string; location: string | null };
+type RawPunch = {
+  id: string; date: string; time: string; type: string; source: string; location: string | null;
+  latitude: number | null; longitude: number | null; accuracyM: number | null;
+} & PunchGeo;
+
+/** WFO/WFH, the GPS result of an office punch, and a map link to where it was made. */
+function PunchLocation({ p }: { p: RawPunch }) {
+  if (!p.location) return <>—</>;
+  return (
+    <span className="inline-flex flex-wrap items-center gap-1.5">
+      <span>{p.location}</span>
+      <GeoStatus geo={p} />
+      {p.latitude != null && p.longitude != null && (
+        <a href={`https://www.google.com/maps?q=${p.latitude},${p.longitude}`} target="_blank" rel="noopener noreferrer"
+          className="text-helper text-secondary underline-offset-2 hover:underline"
+          title={p.accuracyM != null ? `Accurate to about ${p.accuracyM} m` : undefined}>
+          Map
+        </a>
+      )}
+    </span>
+  );
+}
 
 function MyAttendance({ onRationalize }: { onRationalize: (date: string, user?: UserBrief | null) => void }) {
   const { can, me } = useAuth();
@@ -278,7 +301,7 @@ function MyAttendance({ onRationalize }: { onRationalize: (date: string, user?: 
     { key: "time", header: "Time", cell: (p) => <span className="tabular">{fmtTime(p.time)}</span>, value: (p) => p.time },
     { key: "type", header: "Type", cell: (p) => <Badge tone={p.type === "in" ? "success" : "neutral"}>{p.type === "in" ? "Check in" : "Check out"}</Badge>, value: (p) => p.type },
     { key: "source", header: "Source", cell: (p) => <span className="capitalize">{p.source}</span>, value: (p) => p.source },
-    { key: "loc", header: "Location", cell: (p) => p.location ?? "—", value: (p) => p.location },
+    { key: "loc", header: "Location", cell: (p) => <PunchLocation p={p} />, value: (p) => [p.location, geoLabel(p)].filter(Boolean).join(" · ") },
   ];
 
   const filters = (

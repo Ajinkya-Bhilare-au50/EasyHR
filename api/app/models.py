@@ -7,6 +7,7 @@ from sqlalchemy import (
     Boolean,
     Date,
     DateTime,
+    Float,
     ForeignKey,
     Integer,
     LargeBinary,
@@ -74,6 +75,13 @@ class CompanySettings(Base):
     enabled_modules: Mapped[list] = mapped_column(
         JSONB, default=lambda: ["attendance", "leave", "holiday", "orgchart"]
     )
+    # GPS check for "Office" punches: off / flag (record and mark the result) / enforce (also refuse an
+    # office check-in that isn't at an office). Only applies once the company has added an office.
+    office_gps_mode: Mapped[str] = mapped_column(String(10), default="flag", server_default="flag")
+    # A workday is Present only with at least this many hours from first check-in to last check-out.
+    min_present_hours: Mapped[float] = mapped_column(Numeric(4, 2), default=8.5, server_default="8.5")
+    # Days before this date keep the old rule (any check-in = Present). None: the hours rule always applies.
+    present_rule_from: Mapped[date | None] = mapped_column(Date)
 
     company: Mapped[Company] = relationship(back_populates="settings")
 
@@ -249,6 +257,26 @@ class AttendancePunch(Base, Timestamped):
     source: Mapped[str] = mapped_column(String(20), default="web")  # web / mobile / biometric / rationalized
     location: Mapped[str | None] = mapped_column(String(120))  # WFO / WFH / geo
     rationalization_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("rationalizations.id"))
+    # GPS check of an office (WFO) punch. Never recorded for WFH, so no home location is stored.
+    # geo_status: verified (within an office radius) / outside / unavailable (no position from the device).
+    geo_status: Mapped[str | None] = mapped_column(String(12))
+    latitude: Mapped[float | None] = mapped_column(Float)
+    longitude: Mapped[float | None] = mapped_column(Float)
+    accuracy_m: Mapped[int | None] = mapped_column(Integer)
+    office_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("office_locations.id", ondelete="SET NULL"))
+    distance_m: Mapped[int | None] = mapped_column(Integer)  # to the nearest office
+
+
+class OfficeLocation(Base, Timestamped):
+    """A place where "Office" punches count as verified: within radius_m metres of (latitude, longitude)."""
+
+    __tablename__ = "office_locations"
+    id: Mapped[uuid.UUID] = uuid_pk()
+    company_id: Mapped[uuid.UUID] = company_fk()
+    name: Mapped[str] = mapped_column(String(80))
+    latitude: Mapped[float] = mapped_column(Float)
+    longitude: Mapped[float] = mapped_column(Float)
+    radius_m: Mapped[int] = mapped_column(Integer, default=200)
 
 
 class AttendanceDay(Base):

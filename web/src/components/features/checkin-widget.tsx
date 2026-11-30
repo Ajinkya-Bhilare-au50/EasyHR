@@ -3,19 +3,20 @@
 import { Building2, Clock, House, LogIn, LogOut, MapPin, Timer } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { api, useApi } from "@/lib/api";
+import { currentPosition } from "@/lib/geo";
 import type { TodayState } from "@/lib/types";
-import { cn, fmtClock, fmtDuration, fmtTime } from "@/lib/utils";
+import { cn, fmtClock, fmtDuration, fmtHours, fmtTime } from "@/lib/utils";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { Card } from "../ui/card";
 import { Skeleton, useToast } from "../ui/feedback";
-import { Segmented } from "../ui/tabs";
+import { GeoStatus, geoLabel } from "./geo-status";
 
 /** Check-in / check-out widget. One component, used on the dashboard and the attendance page. */
 export function CheckInWidget({ onChange, className }: { onChange?: () => void; className?: string }) {
   const { data, setData, loading } = useApi<TodayState>("/attendance/today");
-  const [location, setLocation] = useState<"WFO" | "WFH">("WFO");
-  const [busy, setBusy] = useState(false);
+  // Which punch is running ("in-WFO", "in-WFH" or "out") and its step, for the spinner and label.
+  const [busy, setBusy] = useState<{ key: string; step: "locating" | "saving" } | null>(null);
   // `now` is the server clock: local time corrected by the skew measured from the last response.
   const [now, setNow] = useState(() => Date.now());
   const skew = useRef(0);
@@ -41,25 +42,40 @@ export function CheckInWidget({ onChange, className }: { onChange?: () => void; 
   if (!data) return null;
 
   const serverNow = now;
-  const worked = data.workedSeconds + (data.openSince ? Math.max(0, (serverNow - new Date(data.openSince).getTime()) / 1000) : 0);
-  const target = 9 * 3600;
+  // Counted like the Present rule and the Total hours column: first check-in to last check-out
+  // (or to now while checked in), so breaks in between count.
+  const end = data.checkedIn ? serverNow : data.lastOut ? new Date(data.lastOut).getTime() : null;
+  const worked = data.firstIn && end ? Math.max(0, (end - new Date(data.firstIn).getTime()) / 1000) : 0;
+  const target = data.minPresentHours * 3600;
   const pct = Math.min(100, (worked / target) * 100);
   const clock = new Date(serverNow).toLocaleTimeString("en-US", { hour: "2-digit", minute: "2-digit", second: "2-digit", timeZone: data.timezone });
   const dateLabel = new Date(serverNow).toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long", timeZone: data.timezone });
 
-  const punch = async () => {
-    setBusy(true);
+  // A check-out always closes the open session with its own location; the server enforces this too.
+  const openLocation = data.openLocation ?? "WFO";
+
+  const punch = async (punchLocation: "WFO" | "WFH") => {
+    const key = data.checkedIn ? "out" : `in-${punchLocation}`;
     try {
-      const next = await api<TodayState>("/attendance/punch", { method: "POST", json: { location } });
+      // Office punches send the device position when the company checks GPS. Home punches never do.
+      let position = null;
+      if (punchLocation === "WFO" && data.gps.enabled) {
+        setBusy({ key, step: "locating" });
+        position = await currentPosition();
+      }
+      setBusy({ key, step: "saving" });
+      const next = await api<TodayState>("/attendance/punch", { method: "POST", json: { location: punchLocation, ...position } });
       setData(next);
       toast.success(next.checkedIn ? "Checked in" : "Checked out", `Recorded at ${fmtTime(next.punches[next.punches.length - 1]?.time)} (server time).`);
       onChange?.();
     } catch (e) {
       toast.error("Could not record punch", e instanceof Error ? e.message : undefined);
     } finally {
-      setBusy(false);
+      setBusy(null);
     }
   };
+  const isBusy = (key: string) => busy?.key === key;
+  const label = (key: string, text: string) => (isBusy(key) && busy?.step === "locating" ? "Getting your location…" : text);
 
   return (
     <Card className={cn("relative overflow-hidden", className)}>
@@ -102,9 +118,12 @@ export function CheckInWidget({ onChange, className }: { onChange?: () => void; 
           </div>
         </div>
 
-        <div className="mt-4 h-2 overflow-hidden rounded-full bg-neutral-soft" role="progressbar" aria-valuenow={Math.round(pct)} aria-valuemin={0} aria-valuemax={100} aria-label="Progress towards 9 hours">
+        <div className="mt-4 h-2 overflow-hidden rounded-full bg-neutral-soft" role="progressbar" aria-valuenow={Math.round(pct)} aria-valuemin={0} aria-valuemax={100} aria-label={`Progress towards ${fmtHours(data.minPresentHours)} for Present`}>
           <div className={cn("h-full rounded-full transition-all", pct >= 100 ? "bg-success" : "bg-secondary")} style={{ width: `${pct}%` }} />
         </div>
+        <p className="mt-1.5 text-helper text-ink-3">
+          {pct >= 100 ? "Present hours reached for today." : `Present needs ${fmtHours(data.minPresentHours)} from first check-in to last check-out.`}
+        </p>
 
         <div className="mt-5 grid grid-cols-2 gap-3">
           <div className="rounded-control border border-line bg-subtle px-3 py-2.5">
@@ -117,30 +136,41 @@ export function CheckInWidget({ onChange, className }: { onChange?: () => void; 
           </div>
         </div>
 
-        {/* Mobile: switch and button stack, both full width. sm+: one row, the button fills the rest.
-            flex-1 only from sm up: in the mobile column, flex-basis 0 would override h-11 and squash the button. */}
-        <div className="mt-5 flex flex-col gap-3 sm:flex-row sm:items-center">
-          {!data.checkedIn && (
-            <Segmented
-              className="flex w-full sm:inline-flex sm:w-auto [&>button]:h-10 [&>button]:flex-1 [&>button]:justify-center sm:[&>button]:h-8 sm:[&>button]:flex-none"
-              value={location}
-              onChange={setLocation}
-              options={[
-                { value: "WFO", label: "Office", icon: Building2 },
-                { value: "WFH", label: "Home", icon: House },
-              ]}
-            />
-          )}
-          <Button
-            className="h-11 w-full sm:w-auto sm:flex-1"
-            variant={data.checkedIn ? "destructive" : "primary"}
-            icon={data.checkedIn ? LogOut : LogIn}
-            loading={busy}
-            onClick={punch}
-          >
-            {data.checkedIn ? "Check-out" : "Check-in"}
-          </Button>
-        </div>
+        {data.checkedIn ? (
+          // Mobile: location and button stack, both full width. sm+: one row, the button fills the rest.
+          // flex-1 only from sm up: in the mobile column, flex-basis 0 would override h-11 and squash the button.
+          <div className="mt-5 flex flex-col gap-3 sm:flex-row sm:items-center">
+            <span className="inline-flex h-10 items-center justify-center gap-1.5 rounded-control border border-line bg-subtle px-3 text-helper text-ink-2 sm:h-8">
+              {openLocation === "WFH" ? <House size={14} /> : <Building2 size={14} />}
+              Checked in from {openLocation === "WFH" ? "home" : "the office"}
+            </span>
+            <Button className="h-11 w-full sm:w-auto sm:flex-1" variant="destructive" icon={LogOut} loading={isBusy("out")} onClick={() => punch(openLocation)}>
+              {label("out", "Check-out")}
+            </Button>
+          </div>
+        ) : (
+          // Side by side only when the card itself is wide enough (it is narrow in the dashboard column).
+          <div className="@container mt-5">
+          <div className="grid gap-3 @md:grid-cols-2">
+            <Button className="h-11" icon={Building2} loading={isBusy("in-WFO")} disabled={!!busy} onClick={() => punch("WFO")}>
+              {label("in-WFO", "Check-in from office")}
+            </Button>
+            <Button className="h-11" variant="outline" icon={House} loading={isBusy("in-WFH")} disabled={!!busy} onClick={() => punch("WFH")}>
+              {label("in-WFH", "Check-in from home")}
+            </Button>
+          </div>
+          </div>
+        )}
+        {(!data.checkedIn || openLocation === "WFO") && data.gps.enabled && (
+          <p className="mt-2 flex items-center gap-1.5 text-helper text-ink-3">
+            <MapPin size={12} />
+            {data.gps.mode === "enforce" && !data.checkedIn
+              ? "Checking in from the office needs your location, within range of an office."
+              : data.checkedIn
+                ? "Your location is shared with this punch and checked against your office."
+                : "Checking in from the office shares your location to check it against your office."}
+          </p>
+        )}
 
         {data.punches.length > 0 && (
           <div className="mt-5 border-t border-line pt-4">
@@ -151,10 +181,11 @@ export function CheckInWidget({ onChange, className }: { onChange?: () => void; 
                   {p.type === "in" ? <LogIn size={13} className="text-success" /> : <LogOut size={13} className="text-danger" />}
                   <span className="font-medium text-ink tabular">{fmtTime(p.time)}</span>
                   {p.location && (
-                    <span className="inline-flex items-center gap-0.5">
+                    <span className="inline-flex items-center gap-0.5" title={geoLabel(p) || undefined}>
                       <MapPin size={11} /> {p.location}
                     </span>
                   )}
+                  <GeoStatus geo={p} compact />
                 </li>
               ))}
             </ul>

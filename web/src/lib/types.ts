@@ -112,6 +112,17 @@ export type TodayState = {
   shiftStart: string;
   shiftEnd: string;
   timezone: string;
-  punches: { time: string; type: "in" | "out"; source: string; location: string | null }[];
+  /** Hours from first check-in to last check-out needed for the day to count as Present. */
+  minPresentHours: number;
+  /** Where the open session started; the check-out is recorded with the same location. */
+  openLocation: "WFO" | "WFH" | null;
+  /** Whether office punches are GPS-checked (the company has offices and the policy isn't off). */
+  gps: { enabled: boolean; mode: GpsMode };
+  punches: ({ time: string; type: "in" | "out"; source: string; location: string | null } & PunchGeo)[];
   serverTime: string;
 };
+
+export type GpsMode = "off" | "flag" | "enforce";
+
+/** GPS result of an office punch. All null for WFH and for punches made before GPS checks. */
+export type PunchGeo = { geoStatus: "verified" | "outside" | "unavailable" | null; distanceM: number | null; office: string | null };

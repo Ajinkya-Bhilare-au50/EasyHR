@@ -2,6 +2,7 @@ import uuid
 from datetime import date, datetime, time, timedelta, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, Query
+from pydantic import Field
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
@@ -10,7 +11,7 @@ from ..common import CamelModel, brief, company_settings, preload_users, resolve
 from ..db import get_db
 from ..deps import Ctx, can_manage_user, get_ctx, reportee_ids, require
 from ..models import AttendanceDay, AttendancePunch, Rationalization, User
-from ..services import approvals
+from ..services import approvals, geo
 from ..services.attendance import (
     apply_rationalization, non_work_statuses, day_bounds, local_today, recalc_day, tz,
     validate_rationalization,
@@ -50,8 +51,20 @@ def _range(cs, from_: date | None, to: date | None) -> tuple[date, date]:
 
 class PunchIn(CamelModel):
     type: str | None = None  # in / out; toggles automatically when omitted
-    location: str | None = "WFO"
+    location: str | None = "WFO"  # check-in only: a check-out always takes the open check-in's location
     source: str = "web"
+    # Device position, sent with office (WFO) punches when the company checks GPS. Ignored for WFH.
+    latitude: float | None = Field(None, ge=-90, le=90)
+    longitude: float | None = Field(None, ge=-180, le=180)
+    accuracy: float | None = Field(None, ge=0)
+
+
+def _gps_enabled(cs, office_list) -> bool:
+    return cs.office_gps_mode != "off" and bool(office_list)
+
+
+def _punch_geo(p, office_names: dict) -> dict:
+    return {"geo_status": p.geo_status, "distance_m": p.distance_m, "office": office_names.get(p.office_id)}
 
 
 def _today_state(db: Session, cs, user_id) -> dict:
@@ -63,6 +76,8 @@ def _today_state(db: Session, cs, user_id) -> dict:
     first_in = next((p.punch_time for p in punches if p.type == "in"), None)
     last = punches[-1] if punches else None
     checked_in = bool(last and last.type == "in")
+    office_list = geo.offices(db)
+    office_names = {o.id: o.name for o in office_list}
     worked = 0.0
     open_in = None
     for p in punches:
@@ -76,7 +91,12 @@ def _today_state(db: Session, cs, user_id) -> dict:
         "last_out": next((p.punch_time for p in reversed(punches) if p.type == "out"), None),
         "worked_seconds": int(worked), "open_since": open_in,
         "shift_start": cs.shift_start, "shift_end": cs.shift_end, "timezone": cs.timezone,
-        "punches": [{"time": p.punch_time, "type": p.type, "source": p.source, "location": p.location} for p in punches],
+        "min_present_hours": float(cs.min_present_hours),
+        # Where the open session started; the check-out is recorded with the same location.
+        "open_location": last.location if checked_in else None,
+        "gps": {"enabled": _gps_enabled(cs, office_list), "mode": cs.office_gps_mode},
+        "punches": [{"time": p.punch_time, "type": p.type, "source": p.source, "location": p.location,
+                     **_punch_geo(p, office_names)} for p in punches],
         "server_time": datetime.now(timezone.utc),
     }
 
@@ -98,9 +118,27 @@ def punch(body: PunchIn, ctx: Ctx = Depends(require("attendance.checkin")), db: 
     if kind == "out" and not state["checked_in"]:
         raise HTTPException(409, "You are not checked in")
     source = body.source if body.source in ("web", "mobile") else "web"
+    if kind == "out":
+        # Same location as the check-in it closes, whatever the browser sends (it may have been reloaded).
+        location = state["open_location"] or "WFO"
+    else:
+        location = body.location if body.location in ("WFO", "WFH") else "WFO"
+
+    geo_fields = {}
+    office_list = geo.offices(db)
+    if location == "WFO" and _gps_enabled(cs, office_list):
+        result = geo.check(office_list, body.latitude, body.longitude, body.accuracy)
+        # Enforce blocks only check-ins: refusing a check-out would leave the employee stuck checked in.
+        if kind == "in" and cs.office_gps_mode == "enforce" and result.status != "verified":
+            if result.status == "unavailable":
+                raise HTTPException(403, "Allow location access to check in from the office, or check in as Home.")
+            raise HTTPException(403, f"You're {geo.describe_distance(result.distance_m)} from {result.office.name}. "
+                                     "Check in from the office, or check in as Home.")
+        geo_fields = result.punch_fields()
+
     # Server time only; client time is never trusted.
-    db.add(AttendancePunch(company_id=ctx.cid, user_id=ctx.user.id, type=kind, source=source,
-                           location=(body.location or "WFO")[:120], punch_time=datetime.now(timezone.utc)))
+    db.add(AttendancePunch(company_id=ctx.cid, user_id=ctx.user.id, type=kind, source=source, location=location,
+                           punch_time=datetime.now(timezone.utc), **geo_fields))
     db.flush()
     recalc_day(db, cs, ctx.user.id, local_today(cs))
     db.commit()
@@ -140,7 +178,8 @@ def summary(user_id: str | None = Query(None, alias="userId"), from_: date | Non
         else:
             status = non_work[(user.id, d)]
             if d == today and status == "A":
-                status = "NM"  # not marked yet today
+                # Today isn't over: checked in but short of the Present hours yet, or not checked in yet.
+                status = "IP" if r and r.first_punch else "NM"
         days.append(_day_dict(cs, d, r, status))
     days.reverse()
     counts: dict[str, int] = {}
@@ -166,9 +205,11 @@ def raw(user_id: str | None = Query(None, alias="userId"), from_: date | None = 
         AttendancePunch.user_id == user.id, AttendancePunch.punch_time >= start,
         AttendancePunch.punch_time < end).order_by(AttendancePunch.punch_time.desc()))
     zone = tz(cs)
+    office_names = {o.id: o.name for o in geo.offices(db)}
     return {"user": brief(user), "items": [
         {"id": p.id, "date": p.punch_time.astimezone(zone).date(), "time": p.punch_time, "type": p.type,
-         "source": p.source, "location": p.location} for p in punches]}
+         "source": p.source, "location": p.location, **_punch_geo(p, office_names),
+         "latitude": p.latitude, "longitude": p.longitude, "accuracy_m": p.accuracy_m} for p in punches]}
 
 
 @router.get("/daily-status")
@@ -194,7 +235,7 @@ def daily_status(day: date | None = Query(None, alias="date"), q: str | None = N
         r = rows.get(u.id)
         status = r.status if r and r.status == "P" else non_work[(u.id, day)]
         if day == local_today(cs) and status == "A":
-            status = "NM"  # not marked yet
+            status = "IP" if r and r.first_punch else "NM"  # in progress / not marked yet
         counts[status] = counts.get(status, 0) + 1
         items.append({"user": brief(u), "first_punch": r.first_punch if r else None,
                       "last_punch": r.last_punch if r else None,

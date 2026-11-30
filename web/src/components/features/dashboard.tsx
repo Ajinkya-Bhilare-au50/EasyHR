@@ -6,7 +6,7 @@ import {
 } from "lucide-react";
 import { useState } from "react";
 import { useApi } from "@/lib/api";
-import type { AttendanceDay, UserBrief } from "@/lib/types";
+import type { AttendanceDay, PunchGeo, UserBrief } from "@/lib/types";
 import { cn, companyDateLabel, companyHour, fmtDate, fmtHours, fmtTime, isoDate, addDays } from "@/lib/utils";
 import { Avatar } from "../ui/avatar";
 import { AttendanceBadge, Badge, StatusBadge, attendanceStatus } from "../ui/badge";
@@ -18,6 +18,7 @@ import { KpiCard } from "../ui/page";
 import { Segmented } from "../ui/tabs";
 import { useAuth } from "../shell/auth";
 import { CheckInWidget } from "./checkin-widget";
+import { GeoStatus, geoLabel } from "./geo-status";
 
 type Dashboard = {
   today: string;
@@ -32,7 +33,7 @@ type Dashboard = {
 };
 
 type Summary = { days: AttendanceDay[]; counts: Record<string, number>; averageHours: number };
-type Raw = { items: { id: string; date: string; time: string; type: string; source: string; location: string | null }[] };
+type Raw = { items: ({ id: string; date: string; time: string; type: string; source: string; location: string | null } & PunchGeo)[] };
 
 /** By the company's clock (IST unless the company changed it), not the viewer's device. */
 function greeting() {
@@ -97,7 +98,7 @@ export function DashboardView() {
                 loading={!summary.data}
                 icon={CircleCheck}
                 title="Present this month"
-                value={summary.data?.counts.P ?? "–"}
+                value={summary.data ? (summary.data.counts.P ?? 0) : "–"}
                 unit="days"
                 description={summary.data ? `Average ${fmtHours(summary.data.averageHours)} per day` : "Loading…"}
                 tone="success"
@@ -243,7 +244,9 @@ function AttendanceCard({ summary }: { summary: Summary | null }) {
                     <td className="py-2.5 tabular text-ink-2">{fmtTime(p.time)}</td>
                     <td className="py-2.5"><Badge tone={p.type === "in" ? "success" : "neutral"}>{p.type === "in" ? "In" : "Out"}</Badge></td>
                     <td className="py-2.5 capitalize text-ink-2">{p.source}</td>
-                    <td className="py-2.5 text-right text-ink-2">{p.location ?? "—"}</td>
+                    <td className="py-2.5 text-right text-ink-2">
+                      <span className="inline-flex items-center gap-1" title={geoLabel(p) || undefined}>{p.location ?? "—"} <GeoStatus geo={p} compact /></span>
+                    </td>
                   </tr>
                 ))}
               </tbody>

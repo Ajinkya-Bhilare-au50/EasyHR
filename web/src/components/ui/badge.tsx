@@ -1,4 +1,4 @@
-import { CircleCheck, CircleX, Clock, Ban, type LucideIcon, Palmtree, CalendarDays, Moon, CircleDashed } from "lucide-react";
+import { CircleCheck, CircleX, Clock, Ban, type LucideIcon, Palmtree, CalendarDays, Moon, CircleDashed, Hourglass } from "lucide-react";
 import { cn } from "@/lib/utils";
 
 export type Tone = "success" | "warning" | "danger" | "info" | "neutral" | "accent";
@@ -64,6 +64,8 @@ export const attendanceStatus: Record<string, { tone: Tone; icon: LucideIcon; la
   H: { tone: "accent", icon: Palmtree, label: "Holiday" },
   WO: { tone: "neutral", icon: Moon, label: "Week off" },
   NM: { tone: "warning", icon: Clock, label: "Not marked" },
+  // Today only: checked in, not yet at the hours needed for Present.
+  IP: { tone: "info", icon: Hourglass, label: "In progress" },
 };
 
 export function AttendanceBadge({ status }: { status?: string | null }) {
