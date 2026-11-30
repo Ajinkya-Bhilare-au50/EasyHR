@@ -30,14 +30,18 @@ def login(ws, login_, pw):
     return s
 
 
-def main():
+def two_companies():
+    """Sessions for the seeded Alphabet Inc. HR admin and for Globex's admin, creating Globex if needed."""
     master = login("admin", "admin@easyhr.app", "Admin@12345")
     status, companies = call(master, "GET", "/master/companies")
     if not any(c["subdomain"] == "globex" for c in companies["items"]):
         call(master, "POST", "/master/companies", {"name": "Globex", "subdomain": "globex", "adminName": "Gina Lee",
                                                  "adminEmail": "gina@globex.example.com", "adminPassword": "Password@123"})
-    alphabet = login("alphabet-inc", "kavya@alphabet.example.com", "Password@123")
-    globex = login("globex", "1001", "Password@123")
+    return login("alphabet-inc", "kavya@alphabet.example.com", "Password@123"), login("globex", "1001", "Password@123")
+
+
+def main():
+    alphabet, globex = two_companies()
     for _ in range(3):  # alternate requests so any cached tenant filter would show up
         a = {e["email"] for e in call(alphabet, "GET", "/admin/employees")[1]["items"]}
         g = {e["email"] for e in call(globex, "GET", "/admin/employees")[1]["items"]}
