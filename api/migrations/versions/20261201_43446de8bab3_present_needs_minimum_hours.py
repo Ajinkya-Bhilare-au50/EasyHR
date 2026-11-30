@@ -5,7 +5,9 @@ Revises: 71f2c575cc96
 Create Date: 2026-12-01 00:39:32.866981
 
 """
+from datetime import datetime, timezone
 from typing import Sequence, Union
+from zoneinfo import ZoneInfo
 
 from alembic import op
 import sqlalchemy as sa
@@ -25,7 +27,16 @@ def upgrade() -> None:
     op.add_column('company_settings', sa.Column('present_rule_from', sa.Date(), nullable=True))
     # Existing companies: the hours rule starts today in their own timezone, so past days keep the
     # Present status they already have. Companies created later use the rule from the start.
-    op.execute("UPDATE company_settings SET present_rule_from = (now() AT TIME ZONE timezone)::date")
+    # Computed in Python (tzdata package): Railway's Postgres doesn't know zone names like Asia/Calcutta.
+    conn = op.get_bind()
+    rows = conn.execute(sa.text("SELECT company_id, timezone FROM company_settings")).all()
+    for company_id, zone in rows:
+        try:
+            today = datetime.now(ZoneInfo(zone or "UTC")).date()
+        except Exception:
+            today = datetime.now(timezone.utc).date()
+        conn.execute(sa.text("UPDATE company_settings SET present_rule_from = :d WHERE company_id = :c"),
+                     {"d": today, "c": company_id})
     # ### end Alembic commands ###
 
 
