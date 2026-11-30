@@ -22,7 +22,18 @@ export function setTimezone(zone?: string | null) {
   if (zone) tz = zone;
 }
 
-const toDate = (v: string | Date) => (typeof v === "string" && /^\d{4}-\d{2}-\d{2}$/.test(v) ? new Date(`${v}T00:00:00`) : new Date(v));
+/** The current hour (0-23) in the company timezone, whatever the viewer's device clock is set to. */
+export function companyHour(now = new Date()) {
+  const h = new Intl.DateTimeFormat("en-GB", { hour: "numeric", hourCycle: "h23", timeZone: tz }).format(now);
+  return Number(h);
+}
+
+/** "Tuesday, 1 December 2026", the current date in the company timezone. */
+export function companyDateLabel(now = new Date()) {
+  return now.toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long", year: "numeric", timeZone: tz });
+}
+
+const toDate =(v: string | Date) => (typeof v === "string" && /^\d{4}-\d{2}-\d{2}$/.test(v) ? new Date(`${v}T00:00:00`) : new Date(v));
 
 /** 20 Nov 2026 */
 export function fmtDate(v?: string | Date | null, opts: Intl.DateTimeFormatOptions = {}) {

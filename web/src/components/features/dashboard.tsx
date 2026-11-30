@@ -7,7 +7,7 @@ import {
 import { useState } from "react";
 import { useApi } from "@/lib/api";
 import type { AttendanceDay, UserBrief } from "@/lib/types";
-import { cn, fmtDate, fmtHours, fmtTime, isoDate, addDays } from "@/lib/utils";
+import { cn, companyDateLabel, companyHour, fmtDate, fmtHours, fmtTime, isoDate, addDays } from "@/lib/utils";
 import { Avatar } from "../ui/avatar";
 import { AttendanceBadge, Badge, StatusBadge, attendanceStatus } from "../ui/badge";
 import { Button } from "../ui/button";
@@ -34,9 +34,13 @@ type Dashboard = {
 type Summary = { days: AttendanceDay[]; counts: Record<string, number>; averageHours: number };
 type Raw = { items: { id: string; date: string; time: string; type: string; source: string; location: string | null }[] };
 
+/** By the company's clock (IST unless the company changed it), not the viewer's device. */
 function greeting() {
-  const h = new Date().getHours();
-  return h < 12 ? "Good morning" : h < 17 ? "Good afternoon" : "Good evening";
+  const h = companyHour();
+  if (h >= 5 && h < 12) return "Good morning";
+  if (h >= 12 && h < 17) return "Good afternoon";
+  if (h >= 17 && h < 21) return "Good evening";
+  return "Good night";
 }
 
 export function DashboardView() {
@@ -55,7 +59,7 @@ export function DashboardView() {
     <div className="space-y-6">
       <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
         <div>
-          <p className="text-body text-ink-2">{new Date().toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long", year: "numeric" })}</p>
+          <p className="text-body text-ink-2">{companyDateLabel()}</p>
           <h1 className="mt-1 text-[22px] font-semibold leading-8 text-ink sm:text-page">
             {greeting()}, {firstName}
           </h1>
