@@ -18,6 +18,7 @@ PERMISSIONS: dict[str, str] = {
     "settings.manage": "Manage company settings",
     "employees.manage": "Manage employees",
     "audit.view": "View the audit log",
+    "food.manage": "Manage the food calendar",
 }
 
 EMPLOYEE = [

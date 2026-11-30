@@ -392,3 +392,16 @@ class Approval(Base):
     status: Mapped[str] = mapped_column(String(20), default="waiting")  # waiting / pending / approved / rejected / skipped
     comment: Mapped[str | None] = mapped_column(Text)
     decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class FoodMenu(Base):
+    """Snacks served at a company on one day. Shown to every employee of that company."""
+
+    __tablename__ = "food_menus"
+    __table_args__ = (UniqueConstraint("company_id", "date"),)
+    id: Mapped[uuid.UUID] = uuid_pk()
+    company_id: Mapped[uuid.UUID] = company_fk()
+    date: Mapped[date] = mapped_column(Date)
+    morning: Mapped[str | None] = mapped_column(String(300))
+    evening: Mapped[str | None] = mapped_column(String(300))
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())

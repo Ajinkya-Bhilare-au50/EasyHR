@@ -1,6 +1,6 @@
 "use client";
 
-import { BookOpen, CalendarDays, Clock, Network, Palmtree, UserRound } from "lucide-react";
+import { BookOpen, CalendarDays, Clock, Network, Palmtree, UserRound, UtensilsCrossed } from "lucide-react";
 import { Drawer } from "../ui/dialog";
 
 const TOPICS = [
@@ -34,6 +34,16 @@ const TOPICS = [
       "Choose from the optional holidays your company offers, up to the yearly limit.",
       "A backup employee is required, just like leave.",
       "Requests follow the same approval chain as leave.",
+    ],
+  },
+  {
+    match: "/food",
+    icon: UtensilsCrossed,
+    title: "Food calendar",
+    points: [
+      "Shows the morning and evening snacks your company serves each day.",
+      "Only your own company's calendar is shown.",
+      "HR (anyone with the Manage the food calendar permission) clicks a day to plan or change it.",
     ],
   },
   {

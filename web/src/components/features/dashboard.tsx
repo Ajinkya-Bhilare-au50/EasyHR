@@ -2,7 +2,7 @@
 
 import {
   ArrowRight, Cake, CalendarDays, CalendarPlus, ChevronLeft, ChevronRight, CircleCheck, Clock, Gift, History, ListChecks,
-  Palmtree, PartyPopper, Wallet, CalendarClock, Fingerprint,
+  Palmtree, PartyPopper, Wallet, CalendarClock, Fingerprint, UtensilsCrossed,
 } from "lucide-react";
 import { useState } from "react";
 import { useApi } from "@/lib/api";
@@ -18,6 +18,7 @@ import { KpiCard } from "../ui/page";
 import { Segmented } from "../ui/tabs";
 import { useAuth } from "../shell/auth";
 import { CheckInWidget } from "./checkin-widget";
+import { Snack, type FoodCalendar } from "./food";
 import { GeoStatus, geoLabel } from "./geo-status";
 
 type Dashboard = {
@@ -144,7 +145,10 @@ export function DashboardView() {
       </div>
 
       <div className="grid gap-6 lg:grid-cols-3">
-        <BirthdaysCard items={data?.birthdays} />
+        <div className="flex flex-col gap-6">
+          <TodaySnacksCard />
+          <BirthdaysCard items={data?.birthdays} />
+        </div>
         <LeaveHistoryCard items={data?.recentLeaves} />
       </div>
     </div>
@@ -256,6 +260,29 @@ function AttendanceCard({ summary }: { summary: Summary | null }) {
         <div className="mt-4 flex justify-end">
           <Button variant="ghost" size="sm" iconRight={ArrowRight} href="/attendance?tab=my">View full attendance</Button>
         </div>
+      </CardBody>
+    </Card>
+  );
+}
+
+/** Today's snacks from the food calendar, in the company timezone. */
+function TodaySnacksCard() {
+  const { data } = useApi<FoodCalendar>("/food");
+  const today = data?.items.find((m) => m.date === data.today);
+  return (
+    <Card>
+      <CardHeader icon={UtensilsCrossed} title="Today’s snacks" action={<Button variant="ghost" size="sm" href="/food">Calendar</Button>} />
+      <CardBody className="space-y-2">
+        {!data ? (
+          <><Skeleton className="h-5" /><Skeleton className="h-5" /></>
+        ) : today ? (
+          <>
+            {today.morning && <Snack icon="morning" text={today.morning} />}
+            {today.evening && <Snack icon="evening" text={today.evening} />}
+          </>
+        ) : (
+          <p className="text-helper text-ink-3">No snacks planned for today.</p>
+        )}
       </CardBody>
     </Card>
   );
