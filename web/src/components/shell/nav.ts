@@ -1,6 +1,6 @@
 import {
-  CalendarDays, ChartNoAxesCombined, Clock, LayoutDashboard, Network, Palmtree, Settings, UserRound, UsersRound,
-  UtensilsCrossed,
+  CalendarDays, ChartNoAxesCombined, Clock, FileText, LayoutDashboard, Network, Palmtree, Settings, UserRound, UsersRound,
+  UtensilsCrossed, Wallet,
   type LucideIcon,
 } from "lucide-react";
 import type { Me } from "@/lib/types";
@@ -22,10 +22,12 @@ export const NAV_MAIN: NavItem[] = [
   { href: "/holiday", label: "Holiday", icon: Palmtree, module: "holiday" },
   // Every company user; the master console has no company and so no food calendar.
   { href: "/food", label: "Food", icon: UtensilsCrossed, visible: (me) => !!me.company },
+  { href: "/payslips", label: "Payslips", icon: FileText, visible: (me) => !!me.company },
 ];
 
 export const NAV_ADMIN: NavItem[] = [
   { href: "/employees", label: "Employees", icon: UsersRound, visible: (_, can) => can("employees.manage") },
+  { href: "/payroll", label: "Payroll", icon: Wallet, visible: (_, can) => can("payroll.manage") },
   { href: "/reports", label: "Reports", icon: ChartNoAxesCombined, visible: (_, can) => can("holiday.reports") || can("audit.view") },
   { href: "/settings", label: "Settings", icon: Settings, visible: (_, can) => can("settings.manage") },
 ];

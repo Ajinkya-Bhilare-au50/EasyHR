@@ -1,6 +1,6 @@
 "use client";
 
-import { BookOpen, CalendarDays, Clock, Network, Palmtree, UserRound, UtensilsCrossed } from "lucide-react";
+import { BookOpen, CalendarDays, Clock, FileText, Network, Palmtree, UserRound, UtensilsCrossed, Wallet } from "lucide-react";
 import { Drawer } from "../ui/dialog";
 
 const TOPICS = [
@@ -44,6 +44,27 @@ const TOPICS = [
       "Shows the morning and evening snacks your company serves each day.",
       "Only your own company's calendar is shown.",
       "HR (anyone with the Manage the food calendar permission) clicks a day to plan or change it.",
+    ],
+  },
+  {
+    match: "/payroll",
+    icon: Wallet,
+    title: "Payroll",
+    points: [
+      "Lock the month in Settings → Payroll lock, then click Run payroll to calculate everyone's pay.",
+      "Pay = monthly salary × paid days ÷ days in the month. Absent days, unpaid leave and days before joining are loss of pay (LOP).",
+      "PF (12% of Basic, up to ₹1,800), Maharashtra Professional Tax and ESI are deducted automatically. Enter TDS and any bonus or recovery on each payslip.",
+      "Click Issue payslips when everything is right. Employees are notified, and issued payslips can't be changed.",
+    ],
+  },
+  {
+    match: "/payslips",
+    icon: FileText,
+    title: "Payslips",
+    points: [
+      "Your payslip for each month appears here once HR issues payroll.",
+      "Paid days and LOP days show how your attendance and leave affected your pay.",
+      "Use Print / save PDF to download a copy.",
     ],
   },
   {

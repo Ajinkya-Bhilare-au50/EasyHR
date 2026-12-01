@@ -405,3 +405,41 @@ class FoodMenu(Base):
     morning: Mapped[str | None] = mapped_column(String(300))
     evening: Mapped[str | None] = mapped_column(String(300))
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
+
+
+# --------------------------------------------------------------------------- payroll
+
+
+class Payslip(Base, Timestamped):
+    """One employee's pay for one month. The amounts are a snapshot taken when payroll is run, so a
+    later salary revision or profile edit never changes a payslip that was already issued.
+    Calculation: app/services/payroll.py."""
+
+    __tablename__ = "payslips"
+    __table_args__ = (UniqueConstraint("user_id", "year", "month"),)
+    id: Mapped[uuid.UUID] = uuid_pk()
+    company_id: Mapped[uuid.UUID] = company_fk()
+    user_id: Mapped[uuid.UUID] = user_fk(index=True)
+    year: Mapped[int] = mapped_column(Integer)
+    month: Mapped[int] = mapped_column(Integer)
+    status: Mapped[str] = mapped_column(String(10), default="draft")  # draft / final
+    # Name, code, designation, department, gender, PAN and bank at the time of the run.
+    employee: Mapped[dict] = mapped_column(JSONB, default=dict)
+    annual_ctc: Mapped[float] = mapped_column(Numeric(14, 2))
+    days_in_month: Mapped[int] = mapped_column(Integer)
+    payable_days: Mapped[float] = mapped_column(Numeric(5, 1))
+    lop_days: Mapped[float] = mapped_column(Numeric(5, 1))
+    day_counts: Mapped[dict] = mapped_column(JSONB, default=dict)  # present / paid_leave / unpaid_leave / ...
+    # Salary earned for the days worked, before HR's adjustments; kept so an adjustment can be
+    # recalculated without reading attendance again.
+    base_earnings: Mapped[dict] = mapped_column(JSONB, default=dict)
+    full_month_gross: Mapped[float] = mapped_column(Numeric(14, 2))  # decides ESI eligibility
+    adjustments: Mapped[list] = mapped_column(JSONB, default=list)  # [{name, kind: earning|deduction, amount}]
+    tds: Mapped[float] = mapped_column(Numeric(14, 2), default=0)  # entered by HR
+    earnings: Mapped[dict] = mapped_column(JSONB, default=dict)
+    deductions: Mapped[dict] = mapped_column(JSONB, default=dict)
+    gross: Mapped[float] = mapped_column(Numeric(14, 2))
+    total_deductions: Mapped[float] = mapped_column(Numeric(14, 2))
+    net: Mapped[float] = mapped_column(Numeric(14, 2))
+    finalized_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    finalized_by: Mapped[uuid.UUID | None] = user_fk(nullable=True)
